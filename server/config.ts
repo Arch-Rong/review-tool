@@ -22,7 +22,9 @@ function loadEnvFile(): void {
     ) {
       value = value.slice(1, -1)
     }
-    if (!(key in process.env)) {
+    // 允许 .env 覆盖空字符串（避免 shell 里已有 COS_SECRET_ID= 挡住配置）
+    const existing = process.env[key]
+    if (existing === undefined || existing === '') {
       process.env[key] = value
     }
   }

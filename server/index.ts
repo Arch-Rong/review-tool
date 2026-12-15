@@ -7,9 +7,13 @@ import {
   abortMultipart,
   cosStatus,
   completeMultipart,
+  createGetPresign,
   createPutPresign,
+  ensureBucketCors,
+  fileKeyFromPublicUrl,
   getPartPresign,
   initMultipart,
+  makeObjectPublic,
 } from './cos.ts'
 import {
   createTask,
@@ -163,28 +167,48 @@ app.post('/api/tasks/:id/submit', (req, res) => {
   try {
     const id = Number(req.params.id)
     const username = usernameOf(req)
-    if (req.body?.submit_note !== undefined || req.body?.file_url !== undefined) {
-      updateTask(
-        id,
-        {
-          submit_note:
-            req.body.submit_note !== undefined
-              ? String(req.body.submit_note)
-              : undefined,
-          file_url:
-            req.body.file_url !== undefined ? String(req.body.file_url) : undefined,
-          file_name:
-            req.body.file_name !== undefined
-              ? String(req.body.file_name)
-              : undefined,
-          duration_sec:
-            req.body.duration_sec !== undefined
-              ? Number(req.body.duration_sec)
-              : undefined,
-        },
-        username,
-      )
-    }
+    const body = req.body || {}
+    const durationRaw = body.duration_sec
+    const durationSec =
+      durationRaw === undefined || durationRaw === null || durationRaw === ''
+        ? undefined
+        : Number(durationRaw)
+
+    // 提交前写入本次成片 / 说明（制作人点「提交审核」）
+    updateTask(
+      id,
+      {
+        submit_note:
+          body.submit_note !== undefined ? String(body.submit_note) : undefined,
+        file_url: body.file_url !== undefined ? String(body.file_url) : undefined,
+        file_name:
+          body.file_name !== undefined ? String(body.file_name) : undefined,
+        source_file_url:
+          body.source_file_url !== undefined
+            ? String(body.source_file_url)
+            : undefined,
+        source_file_name:
+          body.source_file_name !== undefined
+            ? String(body.source_file_name)
+            : undefined,
+        duration_sec:
+          durationSec === undefined
+            ? undefined
+            : Number.isFinite(durationSec)
+              ? durationSec
+              : null,
+        deadline: body.deadline !== undefined ? String(body.deadline || '') || null : undefined,
+        producer: body.producer !== undefined ? String(body.producer) : undefined,
+        reviewer: body.reviewer !== undefined ? String(body.reviewer || '') || null : undefined,
+        description:
+          body.description !== undefined
+            ? String(body.description || '') || null
+            : undefined,
+        production_status: body.production_status,
+      },
+      username,
+      { applyTransition: false },
+    )
     const task = submitTask(id, username)
     if (!task) {
       res.status(404).json({ error: '任务不存在' })
@@ -269,6 +293,50 @@ app.post('/api/upload/multipart/abort', async (req, res) => {
   }
 })
 
+/** 将已上传对象设为公有读（修复历史私有文件无法预览） */
+app.post('/api/upload/make-public', async (req, res) => {
+  try {
+    const fileUrl = String(req.body?.fileUrl || '')
+    const fileKey =
+      String(req.body?.fileKey || '') || fileKeyFromPublicUrl(fileUrl) || ''
+    if (!fileKey) {
+      res.status(400).json({ error: '无法识别本桶文件地址' })
+      return
+    }
+    await makeObjectPublic(fileKey)
+    res.json({ ok: true, fileKey, fileUrl: fileUrl || undefined })
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : '设置公有读失败',
+    })
+  }
+})
+
+/** 浏览器预览：短期 GET 预签名（私有对象也可播） */
+app.post('/api/upload/download-url', async (req, res) => {
+  try {
+    const fileUrl = String(req.body?.fileUrl || '')
+    const fileKey =
+      String(req.body?.fileKey || '') || fileKeyFromPublicUrl(fileUrl) || ''
+    if (!fileKey) {
+      res.status(400).json({ error: '无法识别本桶文件地址' })
+      return
+    }
+    // 顺带尝试公有读，方便外链直接打开
+    try {
+      await makeObjectPublic(fileKey)
+    } catch {
+      // 忽略；仍返回预签名播放地址
+    }
+    const result = await createGetPresign(fileKey)
+    res.json(result)
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : '签发下载地址失败',
+    })
+  }
+})
+
 app.post('/api/import', (req, res) => {
   try {
     const username = usernameOf(req)
@@ -303,5 +371,17 @@ if (fs.existsSync(staticDir)) {
 app.listen(config.port, () => {
   console.log(`[review-tool] API http://localhost:${config.port}`)
   console.log(`[review-tool] SQLite ${config.sqlitePath}`)
-  console.log(`[review-tool] COS ${cosStatus().configured ? '已配置' : '未配置密钥（上传不可用）'} ${cosStatus().bucket}`)
+  console.log(
+    `[review-tool] COS ${cosStatus().configured ? '已配置' : '未配置密钥（上传不可用）'} ${cosStatus().bucket}`,
+  )
+  if (cosStatus().configured) {
+    void ensureBucketCors()
+      .then(() => {
+        console.log('[review-tool] COS 桶 CORS 已就绪（支持浏览器直传）')
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err)
+        console.warn(`[review-tool] COS 桶 CORS 配置失败（浏览器上传可能跨域失败）: ${msg}`)
+      })
+  }
 })

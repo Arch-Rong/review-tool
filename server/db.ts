@@ -366,18 +366,23 @@ export function updateTask(
   const current = getTaskById(id)
   if (!current) return undefined
 
+  // 去掉 undefined，避免展开后把已有字段冲成 undefined 导致写库失败
+  const cleanPatch = Object.fromEntries(
+    Object.entries(patch).filter(([, v]) => v !== undefined),
+  ) as TaskPatch
+
   let next: TaskRow = {
     ...current,
-    ...patch,
+    ...cleanPatch,
     updated_at: nowIso(),
     updated_by: username || current.updated_by,
   }
 
-  if (patch.review_status !== undefined && applyTransition) {
+  if (cleanPatch.review_status !== undefined && applyTransition) {
     const transition = applyReviewTransition(
       current,
-      patch.review_status,
-      patch.review_round,
+      cleanPatch.review_status,
+      cleanPatch.review_round,
     )
     next = {
       ...next,
@@ -385,8 +390,8 @@ export function updateTask(
       review_status: transition.review_status,
       // 实际操作审核时，用当前用户记作审核人（请求体可显式覆盖）
       reviewer:
-        patch.reviewer !== undefined
-          ? patch.reviewer
+        cleanPatch.reviewer !== undefined
+          ? cleanPatch.reviewer
           : username.trim() || next.reviewer,
     }
     if (
@@ -395,8 +400,8 @@ export function updateTask(
     ) {
       next.production_status = 'completed'
     }
-  } else if (patch.review_round !== undefined) {
-    next.review_round = patch.review_round === 2 ? 2 : 1
+  } else if (cleanPatch.review_round !== undefined) {
+    next.review_round = cleanPatch.review_round === 2 ? 2 : 1
   }
 
   getDb()
@@ -454,14 +459,24 @@ export function updateTask(
 export function submitTask(id: number, username: string): TaskRow | undefined {
   const current = getTaskById(id)
   if (!current) return undefined
-  if (!current.file_url) {
-    throw new Error('请先上传成片再提交审核')
+
+  // 送审成片优先；若尚未填成片但已有原片，则用原片作为本次送审文件
+  let fileUrl = current.file_url
+  let fileName = current.file_name
+  if (!fileUrl && current.source_file_url) {
+    fileUrl = current.source_file_url
+    fileName = current.source_file_name || fileName
+  }
+  if (!fileUrl) {
+    throw new Error('请先上传成片（或原片）再提交审核')
   }
 
-  // 再提交：保持当前轮次，把轮内状态打回 pending（不走「通过」跃迁）
+  // 提交后：进入待审，由审核人处理；制作中未开始则改为进行中
   return updateTask(
     id,
     {
+      file_url: fileUrl,
+      file_name: fileName,
       submit_status: 'submitted',
       review_status: 'pending',
       review_round: current.review_round === 2 ? 2 : 1,

@@ -15,6 +15,7 @@ import { patchTask, submitTask } from '../api/client'
 import type { Task } from '../shared/status'
 import { PRODUCTION_STATUS_OPTIONS } from '../shared/status'
 import { CosFileUpload } from './CosFileUpload'
+import { CosMediaPreview } from './CosMediaPreview'
 
 interface TaskDetailPanelProps {
   task: Task | null
@@ -24,6 +25,26 @@ interface TaskDetailPanelProps {
 
 function fileNameFromUrl(url: string, fallback: string): string {
   return decodeURIComponent(url.split('/').pop()?.split('?')[0] || fallback)
+}
+
+function formatDeadline(value: unknown): string | null {
+  if (value == null || value === '') return null
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { format?: unknown }).format === 'function'
+  ) {
+    return (value as { format: (f: string) => string }).format('YYYY-MM-DD HH:mm')
+  }
+  if (dayjs.isDayjs(value)) return value.format('YYYY-MM-DD HH:mm')
+  const text = String(value).trim()
+  return text && text !== '[object Object]' ? text : null
+}
+
+function formatDurationSec(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
 }
 
 export function TaskDetailPanel({
@@ -67,45 +88,38 @@ export function TaskDetailPanel({
     )
   }
 
-  const collectPatch = () => {
-    const values = form.getFieldsValue()
-    return {
-      producer: String(values.producer || ''),
-      reviewer: values.reviewer ? String(values.reviewer) : null,
-      deadline: values.deadline
-        ? dayjs.isDayjs(values.deadline)
-          ? values.deadline.format('YYYY-MM-DD HH:mm')
-          : String(values.deadline)
-        : null,
-      production_status: values.production_status,
-      description: values.description ? String(values.description) : null,
-      submit_note: values.submit_note ? String(values.submit_note) : null,
-      duration_sec:
-        values.duration_sec === undefined || values.duration_sec === ''
-          ? null
-          : Number(values.duration_sec),
-      source_file_url: sourceFileUrl,
-      source_file_name: sourceFileName,
-      file_url: fileUrl,
-      file_name: fileName,
-    }
-  }
-
   const handleSubmit = async () => {
-    if (!fileUrl) {
-      message.warning('请先上传成片再提交审核')
+    // 成片优先；若只传到原片，提交时自动作为送审文件
+    const deliverableUrl = fileUrl || sourceFileUrl
+    const deliverableName =
+      (fileUrl ? fileName : null) ||
+      sourceFileName ||
+      (deliverableUrl ? fileNameFromUrl(deliverableUrl, '成片') : null)
+    if (!deliverableUrl) {
+      message.warning('请先在「送审成片」上传视频，或先关联原片后再提交')
       return
     }
     setSubmitting(true)
     try {
-      await patchTask(task.id, collectPatch())
+      const values = form.getFieldsValue()
       const updated = await submitTask(task.id, {
-        submit_note: form.getFieldValue('submit_note') || undefined,
-        file_url: fileUrl,
-        file_name: fileName || undefined,
-        duration_sec: form.getFieldValue('duration_sec') ?? null,
+        producer: String(values.producer || ''),
+        reviewer: values.reviewer ? String(values.reviewer) : null,
+        deadline: formatDeadline(values.deadline),
+        production_status: values.production_status,
+        description: values.description ? String(values.description) : null,
+        submit_note: values.submit_note ? String(values.submit_note) : '',
+        duration_sec: formatDurationSec(values.duration_sec),
+        source_file_url: sourceFileUrl,
+        source_file_name: sourceFileName,
+        file_url: deliverableUrl,
+        file_name: deliverableName,
       })
-      message.success('已提交审核')
+      if (!fileUrl && sourceFileUrl) {
+        setFileUrl(deliverableUrl)
+        setFileName(deliverableName)
+      }
+      message.success('已提交审核，请等待审核人处理')
       onSaved(updated)
     } catch (err) {
       message.error(err instanceof Error ? err.message : '提交失败')
@@ -191,7 +205,7 @@ export function TaskDetailPanel({
 
           <Divider plain>任务原片</Divider>
           {sourceFileUrl ? (
-            <div className="file-preview" style={{ marginBottom: 8 }}>
+            <div style={{ marginBottom: 8 }}>
               <Typography.Link
                 href={sourceFileUrl}
                 target="_blank"
@@ -199,9 +213,10 @@ export function TaskDetailPanel({
               >
                 {sourceFileName || '查看原片'}
               </Typography.Link>
-              {sourceFileUrl.match(/\.(mp4|webm|mov)(\?|$)/i) ? (
-                <video src={sourceFileUrl} controls className="file-video" />
-              ) : null}
+              <CosMediaPreview
+                fileUrl={sourceFileUrl}
+                fileName={sourceFileName}
+              />
             </div>
           ) : (
             <Typography.Text type="secondary">尚未关联原片</Typography.Text>
@@ -249,13 +264,11 @@ export function TaskDetailPanel({
           <Divider plain>送审成片</Divider>
 
           {fileUrl ? (
-            <div className="file-preview">
+            <div>
               <Typography.Link href={fileUrl} target="_blank" rel="noreferrer">
                 {fileName || '查看成片'}
               </Typography.Link>
-              {fileUrl.match(/\.(mp4|webm|mov)(\?|$)/i) ? (
-                <video src={fileUrl} controls className="file-video" />
-              ) : null}
+              <CosMediaPreview fileUrl={fileUrl} fileName={fileName} />
             </div>
           ) : (
             <Typography.Text type="secondary">尚未关联送审成片</Typography.Text>

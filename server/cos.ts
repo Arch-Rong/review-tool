@@ -83,6 +83,8 @@ function getObjectUrlAsync(params: Record<string, unknown>): Promise<string> {
   })
 }
 
+const PUBLIC_READ_ACL = 'public-read'
+
 export async function createPutPresign(params: {
   caseCode: string
   fileName: string
@@ -92,6 +94,7 @@ export async function createPutPresign(params: {
   if (!fileName) throw new Error('fileName 不能为空')
 
   const fileKey = buildObjectKey(params.caseCode, fileName)
+  // 签名必须包含 x-cos-acl，浏览器 PUT 也要带同一头，否则对象默认私有无法预览
   const uploadUrl = await getObjectUrlAsync({
     Bucket: config.cos.bucket,
     Region: config.cos.region,
@@ -101,6 +104,7 @@ export async function createPutPresign(params: {
     Expires: config.cos.signExpires,
     Headers: {
       'Content-Type': params.mimeType || 'application/octet-stream',
+      'x-cos-acl': PUBLIC_READ_ACL,
     },
   })
   return {
@@ -121,6 +125,9 @@ function multipartInitAsync(params: {
         Region: config.cos.region,
         Key: params.key,
         ContentType: params.contentType || 'application/octet-stream',
+        Headers: {
+          'x-cos-acl': PUBLIC_READ_ACL,
+        },
       },
       (err, data) => {
         if (err) reject(err)
@@ -219,7 +226,58 @@ export async function completeMultipart(params: {
   }))
 
   await multipartCompleteAsync({ fileKey, uploadId, parts })
+  await makeObjectPublic(fileKey)
   return { fileUrl: publicFileUrl(fileKey) }
+}
+
+/** 从本桶公开 URL 解析 object key；非本桶返回 null */
+export function fileKeyFromPublicUrl(fileUrl: string): string | null {
+  try {
+    const u = new URL(fileUrl)
+    const expectedHost = `${config.cos.bucket}.cos.${config.cos.region}.myqcloud.com`
+    if (u.hostname !== expectedHost) return null
+    const key = decodeURIComponent(u.pathname.replace(/^\//, ''))
+    return key || null
+  } catch {
+    return null
+  }
+}
+
+export function makeObjectPublic(fileKey: string): Promise<void> {
+  const key = fileKey.trim()
+  if (!key) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    getClient().putObjectAcl(
+      {
+        Bucket: config.cos.bucket,
+        Region: config.cos.region,
+        Key: key,
+        ACL: PUBLIC_READ_ACL,
+      },
+      (err) => {
+        if (err) reject(err)
+        else resolve()
+      },
+    )
+  })
+}
+
+/** 浏览器预览用：签发短期 GET 预签名（私有对象也能播） */
+export async function createGetPresign(fileKey: string): Promise<{
+  downloadUrl: string
+  expiresIn: number
+}> {
+  const key = fileKey.trim()
+  if (!key) throw new Error('fileKey 不能为空')
+  const downloadUrl = await getObjectUrlAsync({
+    Bucket: config.cos.bucket,
+    Region: config.cos.region,
+    Key: key,
+    Method: 'GET',
+    Sign: true,
+    Expires: config.cos.signExpires,
+  })
+  return { downloadUrl, expiresIn: config.cos.signExpires }
 }
 
 function multipartAbortAsync(params: {
@@ -259,4 +317,38 @@ export function cosStatus() {
     bucket: config.cos.bucket,
     region: config.cos.region,
   }
+}
+
+/**
+ * 浏览器直传需要桶 CORS。本地 Vite(5173) 与生产同源都会发 Origin，
+ * 未配置时 Network 里 PUT 显示红色失败，而 curl 同 URL 却能 200。
+ */
+export function ensureBucketCors(): Promise<void> {
+  if (!isCosConfigured()) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    getClient().putBucketCors(
+      {
+        Bucket: config.cos.bucket,
+        Region: config.cos.region,
+        CORSRules: [
+          {
+            AllowedOrigin: ['*'],
+            AllowedMethod: ['GET', 'PUT', 'POST', 'HEAD', 'DELETE'],
+            AllowedHeader: ['*'],
+            ExposeHeader: [
+              'ETag',
+              'Content-Length',
+              'x-cos-request-id',
+              'x-cos-storage-class',
+            ],
+            MaxAgeSeconds: 600,
+          },
+        ],
+      },
+      (err) => {
+        if (err) reject(err)
+        else resolve()
+      },
+    )
+  })
 }

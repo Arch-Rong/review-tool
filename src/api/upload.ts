@@ -56,6 +56,8 @@ async function putBlob(
   body: Blob,
   options: {
     contentType?: string
+    /** 与预签名 Headers 一致；小文件公开读以便预览 */
+    publicRead?: boolean
     onProgress?: (loaded: number, total: number) => void
     requireEtag?: boolean
     partLabel?: string
@@ -67,6 +69,9 @@ async function putBlob(
     // 单次 PUT 需要 Content-Type（与预签名 Headers 一致）；UploadPart 不设
     if (options.contentType) {
       xhr.setRequestHeader('Content-Type', options.contentType)
+    }
+    if (options.publicRead) {
+      xhr.setRequestHeader('x-cos-acl', 'public-read')
     }
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) options.onProgress?.(e.loaded, e.total)
@@ -138,6 +143,7 @@ async function simpleUpload(
   })
   await putBlob(uploadUrl, file, {
     contentType: file.type || 'application/octet-stream',
+    publicRead: true,
     onProgress: (loaded, total) =>
       onProgress?.(Math.round((loaded / total) * 100)),
   })

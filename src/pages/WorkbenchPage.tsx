@@ -330,7 +330,7 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
                   label: o.label,
                 }))}
               />
-              <Button onClick={() => setCreateOpen(true)}>简易创建</Button>
+              <Button onClick={() => setCreateOpen(true)}>创建任务</Button>
               <Upload
                 accept=".csv,text/csv"
                 showUploadList={false}

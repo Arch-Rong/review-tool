@@ -91,9 +91,16 @@ export function patchTask(id: number, body: Partial<Task>) {
 export function submitTask(
   id: number,
   body: {
+    producer?: string
+    reviewer?: string | null
+    deadline?: string | null
+    production_status?: string
+    description?: string | null
     submit_note?: string
-    file_url?: string
-    file_name?: string
+    file_url?: string | null
+    file_name?: string | null
+    source_file_url?: string | null
+    source_file_name?: string | null
     duration_sec?: number | null
   } = {},
 ) {
@@ -170,4 +177,18 @@ export function abortMultipart(body: { fileKey: string; uploadId: string }) {
     method: 'POST',
     body: JSON.stringify(body),
   })
+}
+
+export function makeUploadPublic(body: { fileUrl?: string; fileKey?: string }) {
+  return request<{ ok: boolean }>('/api/upload/make-public', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function fetchDownloadUrl(body: { fileUrl?: string; fileKey?: string }) {
+  return request<{ downloadUrl: string; expiresIn: number }>(
+    '/api/upload/download-url',
+    { method: 'POST', body: JSON.stringify(body) },
+  )
 }
