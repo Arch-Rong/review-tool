@@ -1,0 +1,270 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import cors from 'cors'
+import express from 'express'
+import { ROOT_DIR, config } from './config.ts'
+import { cosStatus, completeMultipart, createPutPresign, getPartPresign, initMultipart } from './cos.ts'
+import {
+  createTask,
+  getTaskById,
+  getTaskStats,
+  initDb,
+  listProducers,
+  listTasks,
+  submitTask,
+  updateTask,
+  upsertImportedTask,
+} from './db.ts'
+import { csvToImportTasks } from './importMap.ts'
+import type { TaskPatch } from './types.ts'
+
+initDb()
+
+const app = express()
+app.use(cors())
+app.use(express.json({ limit: '4mb' }))
+
+function usernameOf(req: express.Request): string {
+  const header = req.header('x-username')
+  if (header?.trim()) {
+    try {
+      return decodeURIComponent(header.trim())
+    } catch {
+      return header.trim()
+    }
+  }
+  if (typeof req.body?.username === 'string' && req.body.username.trim()) {
+    return req.body.username.trim()
+  }
+  return ''
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    cos: cosStatus(),
+    sqlitePath: config.sqlitePath,
+  })
+})
+
+app.get('/api/stats', (_req, res) => {
+  res.json(getTaskStats())
+})
+
+app.get('/api/producers', (_req, res) => {
+  res.json({ items: listProducers() })
+})
+
+app.get('/api/tasks', (req, res) => {
+  const tab = String(req.query.tab || 'all') as 'all' | 'mine' | 'review'
+  const items = listTasks({
+    tab,
+    keyword: req.query.keyword ? String(req.query.keyword) : undefined,
+    producer: req.query.producer ? String(req.query.producer) : undefined,
+    productionStatus: req.query.productionStatus
+      ? String(req.query.productionStatus)
+      : undefined,
+    reviewStatus: req.query.reviewStatus
+      ? String(req.query.reviewStatus)
+      : undefined,
+    reviewRound: req.query.reviewRound
+      ? String(req.query.reviewRound)
+      : undefined,
+    submitStatus: req.query.submitStatus
+      ? String(req.query.submitStatus)
+      : undefined,
+    username: usernameOf(req) || undefined,
+  })
+  res.json({ items })
+})
+
+app.get('/api/tasks/:id', (req, res) => {
+  const id = Number(req.params.id)
+  const task = getTaskById(id)
+  if (!task) {
+    res.status(404).json({ error: '任务不存在' })
+    return
+  }
+  res.json(task)
+})
+
+app.post('/api/tasks', (req, res) => {
+  try {
+    const username = usernameOf(req)
+    const task = createTask(
+      {
+        case_code: String(req.body?.case_code || ''),
+        title: req.body?.title ? String(req.body.title) : undefined,
+        producer: req.body?.producer ? String(req.body.producer) : username,
+      },
+      username,
+    )
+    res.status(201).json(task)
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '创建失败' })
+  }
+})
+
+app.patch('/api/tasks/:id', (req, res) => {
+  const id = Number(req.params.id)
+  const username = usernameOf(req)
+  const allowed: (keyof TaskPatch)[] = [
+    'title',
+    'producer',
+    'reviewer',
+    'production_status',
+    'review_round',
+    'review_status',
+    'submit_status',
+    'review_comment_1',
+    'review_comment_2',
+    'description',
+    'deadline',
+    'duration_sec',
+    'file_url',
+    'file_name',
+    'submit_note',
+  ]
+  const patch: TaskPatch = {}
+  for (const key of allowed) {
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, key)) {
+      ;(patch as Record<string, unknown>)[key] = req.body[key]
+    }
+  }
+  const task = updateTask(id, patch, username)
+  if (!task) {
+    res.status(404).json({ error: '任务不存在' })
+    return
+  }
+  res.json(task)
+})
+
+app.post('/api/tasks/:id/submit', (req, res) => {
+  try {
+    const id = Number(req.params.id)
+    const username = usernameOf(req)
+    if (req.body?.submit_note !== undefined || req.body?.file_url !== undefined) {
+      updateTask(
+        id,
+        {
+          submit_note:
+            req.body.submit_note !== undefined
+              ? String(req.body.submit_note)
+              : undefined,
+          file_url:
+            req.body.file_url !== undefined ? String(req.body.file_url) : undefined,
+          file_name:
+            req.body.file_name !== undefined
+              ? String(req.body.file_name)
+              : undefined,
+          duration_sec:
+            req.body.duration_sec !== undefined
+              ? Number(req.body.duration_sec)
+              : undefined,
+        },
+        username,
+      )
+    }
+    const task = submitTask(id, username)
+    if (!task) {
+      res.status(404).json({ error: '任务不存在' })
+      return
+    }
+    res.json(task)
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '提交失败' })
+  }
+})
+
+app.post('/api/upload/presign', async (req, res) => {
+  try {
+    const result = await createPutPresign({
+      caseCode: String(req.body?.caseCode || 'unknown'),
+      fileName: String(req.body?.fileName || 'file.bin'),
+      mimeType: req.body?.mimeType ? String(req.body.mimeType) : undefined,
+    })
+    res.json(result)
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '预签名失败' })
+  }
+})
+
+app.post('/api/upload/multipart/init', async (req, res) => {
+  try {
+    const result = await initMultipart({
+      caseCode: String(req.body?.caseCode || 'unknown'),
+      fileName: String(req.body?.fileName || 'file.bin'),
+      mimeType: req.body?.mimeType ? String(req.body.mimeType) : undefined,
+    })
+    res.json(result)
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '初始化分片失败' })
+  }
+})
+
+app.post('/api/upload/multipart/part-url', async (req, res) => {
+  try {
+    const result = await getPartPresign({
+      fileKey: String(req.body?.fileKey || ''),
+      uploadId: String(req.body?.uploadId || ''),
+      partNumber: Number(req.body?.partNumber),
+    })
+    res.json(result)
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '分片预签名失败' })
+  }
+})
+
+app.post('/api/upload/multipart/complete', async (req, res) => {
+  try {
+    const parts = Array.isArray(req.body?.parts) ? req.body.parts : []
+    const result = await completeMultipart({
+      fileKey: String(req.body?.fileKey || ''),
+      uploadId: String(req.body?.uploadId || ''),
+      parts: parts.map((p: { partNumber: number; etag: string }) => ({
+        partNumber: Number(p.partNumber),
+        etag: String(p.etag || ''),
+      })),
+    })
+    res.json(result)
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '合并分片失败' })
+  }
+})
+
+app.post('/api/import', (req, res) => {
+  try {
+    const username = usernameOf(req)
+    const csvText = String(req.body?.csv || '')
+    if (!csvText.trim()) {
+      res.status(400).json({ error: '请提供 csv 文本' })
+      return
+    }
+    const rows = csvToImportTasks(csvText)
+    const summary = { inserted: 0, updated: 0, items: [] as Array<{ action: string; case_code: string }> }
+    for (const row of rows) {
+      const result = upsertImportedTask(row, username)
+      if (result.action === 'inserted') summary.inserted++
+      else summary.updated++
+      summary.items.push({ action: result.action, case_code: result.task.case_code })
+    }
+    res.json(summary)
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '导入失败' })
+  }
+})
+
+const staticDir = path.join(ROOT_DIR, 'dist')
+
+if (fs.existsSync(staticDir)) {
+  app.use(express.static(staticDir))
+  app.get(/^(?!\/api).*/, (_req, res) => {
+    res.sendFile(path.join(staticDir, 'index.html'))
+  })
+}
+
+app.listen(config.port, () => {
+  console.log(`[review-tool] API http://localhost:${config.port}`)
+  console.log(`[review-tool] SQLite ${config.sqlitePath}`)
+  console.log(`[review-tool] COS ${cosStatus().configured ? '已配置' : '未配置密钥（上传不可用）'} ${cosStatus().bucket}`)
+})

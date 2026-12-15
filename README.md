@@ -1,35 +1,53 @@
-# React + TypeScript + Vite
+# 审核工具（Review Tool）
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+轻量 Web 工具：用列表 + 详情替代飞书多维表格中的制作 / 审核协作，**视频上传到腾讯云 COS**，任务状态与意见落在 **SQLite**。首版简单用户名登录、无密码、不分权限。
 
-Currently, two official plugins are available:
+## 文档
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+| 文档 | 说明 |
+| --- | --- |
+| [需求说明](docs/requirements.md) | 背景、字段、状态流、界面范围、上传与验收 |
+| [数据库表设计](docs/database-schema.md) | `tasks` 字段、枚举、两轮审核状态机 |
+| [SQLite 与部署](docs/sqlite-and-deployment.md) | 为何用 SQLite、多人如何访问、部署形态 |
 
-## React Compiler
+## 技术要点
 
-The React Compiler is enabled on this template. See [this documentation](https://react.dev/learn/react-compiler) for more information.
+- 前端：React + TypeScript + Vite + Ant Design
+- 后端：Node（Express）+ 内置 `node:sqlite`
+- 对象存储：COS 桶 `baimo-task-1398842995`（预签名直传）
+- 协作：一台机器跑服务，同事用浏览器访问同一地址
 
-Note: This will impact Vite dev & build performances.
-You can also try [the experimental native React Compiler support in plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md#rust-react-compiler) by using `compiler: true` in the plugin options instead of using the Babel plugin.
+## 本地开发
 
-## Expanding the Oxlint configuration
+需要 Node.js 22+（推荐 24）、pnpm。
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+```bash
+cp .env.example .env
+# 编辑 .env，填入 COS_SECRET_ID / COS_SECRET_KEY（上传成片需要）
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+pnpm install
+pnpm dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+- 前端：http://localhost:5173（通过代理访问 API）
+- API：http://localhost:3780
+- SQLite 默认：`.runtime/data.sqlite`
+
+未配置 COS 密钥时，列表 / 改状态 / 导入仍可用，上传会提示配置密钥。
+
+## 单机给同事用
+
+```bash
+pnpm build
+pnpm start
+```
+
+同事访问 `http://<这台机器内网IP>:3780`。进程同时托管前端静态资源与 API。
+
+## CSV 导入
+
+工作台「导入 CSV」：首行使用飞书列名（如 `剧名场次,制作人,制作状态,审核状态,...`），中文状态会自动映射为内部 code。已有 COS 链接可直接写入成片地址。
+
+## 环境变量
+
+见 [.env.example](.env.example)。密钥只放服务端，勿提交到 Git。
