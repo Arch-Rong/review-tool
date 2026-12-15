@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   Button,
+  DatePicker,
   Divider,
   Form,
   Input,
@@ -9,6 +10,7 @@ import {
   Typography,
   message,
 } from 'antd'
+import dayjs from 'dayjs'
 import { patchTask, submitTask } from '../api/client'
 import type { Task } from '../shared/status'
 import { PRODUCTION_STATUS_OPTIONS } from '../shared/status'
@@ -41,7 +43,7 @@ export function TaskDetailPanel({
     form.setFieldsValue({
       producer: task.producer,
       reviewer: task.reviewer || '',
-      deadline: task.deadline || '',
+      deadline: task.deadline ? dayjs(task.deadline) : null,
       production_status: task.production_status,
       description: task.description || '',
       submit_note: task.submit_note || '',
@@ -70,7 +72,11 @@ export function TaskDetailPanel({
     return {
       producer: String(values.producer || ''),
       reviewer: values.reviewer ? String(values.reviewer) : null,
-      deadline: values.deadline ? String(values.deadline) : null,
+      deadline: values.deadline
+        ? dayjs.isDayjs(values.deadline)
+          ? values.deadline.format('YYYY-MM-DD HH:mm')
+          : String(values.deadline)
+        : null,
       production_status: values.production_status,
       description: values.description ? String(values.description) : null,
       submit_note: values.submit_note ? String(values.submit_note) : null,
@@ -162,7 +168,12 @@ export function TaskDetailPanel({
               <Input placeholder="可选" />
             </Form.Item>
             <Form.Item name="deadline" label="截止时间">
-              <Input placeholder="如 2026-12-20 18:00" />
+              <DatePicker
+                showTime={{ format: 'HH:mm' }}
+                format="YYYY-MM-DD HH:mm"
+                placeholder="选择截止日期与时间"
+                style={{ width: '100%' }}
+              />
             </Form.Item>
             <Form.Item name="production_status" label="制作状态">
               <Select

@@ -383,6 +383,11 @@ export function updateTask(
       ...next,
       review_round: transition.review_round,
       review_status: transition.review_status,
+      // 实际操作审核时，用当前用户记作审核人（请求体可显式覆盖）
+      reviewer:
+        patch.reviewer !== undefined
+          ? patch.reviewer
+          : username.trim() || next.reviewer,
     }
     if (
       transition.review_round === 2 &&
@@ -626,6 +631,7 @@ export function createTask(
     producer?: string
     reviewer?: string
     description?: string
+    deadline?: string
     source_file_url?: string
     source_file_name?: string
   },
@@ -644,12 +650,12 @@ export function createTask(
     .prepare(
       `
       INSERT INTO tasks (
-        case_code, title, producer, reviewer, description,
+        case_code, title, producer, reviewer, description, deadline,
         source_file_url, source_file_name,
         production_status, review_round, review_status, submit_status,
         created_at, updated_at, created_by, updated_by
       ) VALUES (
-        @case_code, @title, @producer, @reviewer, @description,
+        @case_code, @title, @producer, @reviewer, @description, @deadline,
         @source_file_url, @source_file_name,
         'not_started', 1, 'pending', 'pending',
         @created_at, @updated_at, @created_by, @updated_by
@@ -662,6 +668,7 @@ export function createTask(
       producer,
       reviewer: input.reviewer?.trim() || null,
       description: input.description?.trim() || null,
+      deadline: input.deadline?.trim() || null,
       source_file_url: input.source_file_url?.trim() || null,
       source_file_name: input.source_file_name?.trim() || null,
       created_at: ts,

@@ -71,6 +71,7 @@ export function createTask(body: {
   producer?: string
   reviewer?: string
   description?: string
+  deadline?: string
   source_file_url?: string
   source_file_name?: string
 }) {

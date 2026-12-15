@@ -107,6 +107,7 @@ app.post('/api/tasks', (req, res) => {
         description: req.body?.description
           ? String(req.body.description)
           : undefined,
+        deadline: req.body?.deadline ? String(req.body.deadline) : undefined,
         source_file_url: req.body?.source_file_url
           ? String(req.body.source_file_url)
           : undefined,

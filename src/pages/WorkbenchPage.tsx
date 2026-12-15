@@ -3,6 +3,7 @@ import {
   Button,
   Card,
   Col,
+  DatePicker,
   Input,
   Modal,
   Row,
@@ -16,6 +17,7 @@ import {
   message,
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
+import type { Dayjs } from 'dayjs'
 import {
   clearUsername,
   createTask,
@@ -66,6 +68,7 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
   const [newCaseCode, setNewCaseCode] = useState('')
   const [newProducer, setNewProducer] = useState('')
   const [newReviewer, setNewReviewer] = useState('')
+  const [newDeadline, setNewDeadline] = useState<Dayjs | null>(null)
   const [newSourceUrl, setNewSourceUrl] = useState('')
   const [newSourceName, setNewSourceName] = useState('')
   const [newDescription, setNewDescription] = useState('')
@@ -385,6 +388,7 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
       <ReviewModal
         task={reviewTask}
         open={reviewTaskId !== null}
+        username={username}
         onClose={() => setReviewTaskId(null)}
         onSaved={(task) => {
           setTasks((prev) => prev.map((t) => (t.id === task.id ? task : t)))
@@ -402,6 +406,7 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
           if (open) {
             setNewProducer(username)
             setNewReviewer('')
+            setNewDeadline(null)
             setNewSourceUrl('')
             setNewSourceName('')
             setNewDescription('')
@@ -433,6 +438,9 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
                 case_code: newCaseCode.trim(),
                 producer: newProducer.trim(),
                 reviewer: newReviewer.trim() || undefined,
+                deadline: newDeadline
+                  ? newDeadline.format('YYYY-MM-DD HH:mm')
+                  : undefined,
                 description: newDescription.trim() || undefined,
                 source_file_url: newSourceUrl.trim() || undefined,
                 source_file_name: sourceName,
@@ -440,6 +448,7 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
               message.success('已创建')
               setCreateOpen(false)
               setNewCaseCode('')
+              setNewDeadline(null)
               await reload()
               setSelectedId(task.id)
             } catch (err) {
@@ -480,6 +489,17 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
               value={newReviewer}
               onChange={(e) => setNewReviewer(e.target.value)}
               style={{ marginTop: 4 }}
+            />
+          </div>
+          <div>
+            <Typography.Text type="secondary">截止时间（可选）</Typography.Text>
+            <DatePicker
+              showTime={{ format: 'HH:mm' }}
+              format="YYYY-MM-DD HH:mm"
+              placeholder="选择截止日期与时间"
+              value={newDeadline}
+              onChange={(value) => setNewDeadline(value)}
+              style={{ marginTop: 4, width: '100%' }}
             />
           </div>
           <div>

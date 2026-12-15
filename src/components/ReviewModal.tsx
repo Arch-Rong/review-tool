@@ -7,6 +7,8 @@ import { REVIEW_STATUS_OPTIONS, reviewDisplay } from '../shared/status'
 interface ReviewModalProps {
   task: Task | null
   open: boolean
+  /** 当前登录用户，确认审核时写入 reviewer */
+  username: string
   onClose: () => void
   onSaved: (task: Task) => void
 }
@@ -14,6 +16,7 @@ interface ReviewModalProps {
 export function ReviewModal({
   task,
   open,
+  username,
   onClose,
   onSaved,
 }: ReviewModalProps) {
@@ -35,13 +38,17 @@ export function ReviewModal({
     const values = await form.validateFields()
     setSaving(true)
     try {
+      const reviewer = username.trim()
       const updated = await patchTask(task.id, {
         review_status: values.review_status,
         review_comment_1: values.review_comment_1
           ? String(values.review_comment_1)
           : null,
+        ...(reviewer ? { reviewer } : {}),
       })
-      message.success('审核已提交')
+      message.success(
+        reviewer ? `审核已提交（审核人：${reviewer}）` : '审核已提交',
+      )
       onSaved(updated)
       onClose()
     } catch (err) {
