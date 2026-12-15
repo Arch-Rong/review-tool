@@ -22,6 +22,10 @@ export interface TaskRow {
   description: string | null
   deadline: string | null
   duration_sec: number | null
+  /** 任务原片（创建时指派的参考/原始视频） */
+  source_file_url: string | null
+  source_file_name: string | null
+  /** 送审成片 */
   file_url: string | null
   file_name: string | null
   submit_note: string | null
@@ -46,6 +50,8 @@ export type TaskPatch = Partial<
     | 'description'
     | 'deadline'
     | 'duration_sec'
+    | 'source_file_url'
+    | 'source_file_name'
     | 'file_url'
     | 'file_name'
     | 'submit_note'

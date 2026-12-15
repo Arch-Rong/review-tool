@@ -1,6 +1,17 @@
+/**
+ * 腾讯云 COS 预签名与分片（对齐 Lumina-Muse upload.ts 契约）：
+ * - 小文件：PutObject 预签名
+ * - 大文件：InitMultipart → UploadPart 预签名 → CompleteMultipart
+ * 密钥仅服务端持有。
+ */
 import { randomUUID } from 'node:crypto'
 import COS from 'cos-nodejs-sdk-v5'
 import { config, isCosConfigured } from './config.ts'
+
+export interface MultipartPart {
+  partNumber: number
+  etag: string
+}
 
 let cosClient: COS | null = null
 
@@ -34,6 +45,35 @@ export function publicFileUrl(key: string): string {
   return `https://${config.cos.bucket}.cos.${config.cos.region}.myqcloud.com/${key}`
 }
 
+/** COS Complete 要求分片编号唯一、升序、带 ETag（与 Lumina normalizeMultipartParts 一致）。 */
+export function normalizeMultipartParts(
+  parts: readonly MultipartPart[],
+): MultipartPart[] {
+  if (!parts.length) {
+    throw new Error('分片列表为空')
+  }
+  const normalized = parts
+    .map((part) => ({
+      partNumber: Number(part.partNumber),
+      etag: String(part.etag || '').trim(),
+    }))
+    .sort((a, b) => a.partNumber - b.partNumber)
+  const seen = new Set<number>()
+  for (const part of normalized) {
+    if (!Number.isInteger(part.partNumber) || part.partNumber <= 0) {
+      throw new Error(`无效的分片编号：${part.partNumber}`)
+    }
+    if (!part.etag) {
+      throw new Error(`分片 ${part.partNumber} 缺少 ETag`)
+    }
+    if (seen.has(part.partNumber)) {
+      throw new Error(`分片编号重复：${part.partNumber}`)
+    }
+    seen.add(part.partNumber)
+  }
+  return normalized
+}
+
 function getObjectUrlAsync(params: Record<string, unknown>): Promise<string> {
   return new Promise((resolve, reject) => {
     getClient().getObjectUrl(params as never, (err, data) => {
@@ -48,7 +88,10 @@ export async function createPutPresign(params: {
   fileName: string
   mimeType?: string
 }): Promise<{ uploadUrl: string; fileUrl: string; fileKey: string }> {
-  const fileKey = buildObjectKey(params.caseCode, params.fileName)
+  const fileName = params.fileName.trim()
+  if (!fileName) throw new Error('fileName 不能为空')
+
+  const fileKey = buildObjectKey(params.caseCode, fileName)
   const uploadUrl = await getObjectUrlAsync({
     Bucket: config.cos.bucket,
     Region: config.cos.region,
@@ -92,7 +135,10 @@ export async function initMultipart(params: {
   fileName: string
   mimeType?: string
 }): Promise<{ uploadId: string; fileKey: string; fileUrl: string }> {
-  const fileKey = buildObjectKey(params.caseCode, params.fileName)
+  const fileName = params.fileName.trim()
+  if (!fileName) throw new Error('fileName 不能为空')
+
+  const fileKey = buildObjectKey(params.caseCode, fileName)
   const uploadId = await multipartInitAsync({
     key: fileKey,
     contentType: params.mimeType,
@@ -109,16 +155,26 @@ export async function getPartPresign(params: {
   uploadId: string
   partNumber: number
 }): Promise<{ uploadPartUrl: string }> {
+  const fileKey = params.fileKey.trim()
+  const uploadId = params.uploadId.trim()
+  const partNumber = Number(params.partNumber)
+  if (!fileKey) throw new Error('fileKey 不能为空')
+  if (!uploadId) throw new Error('uploadId 不能为空')
+  if (!Number.isInteger(partNumber) || partNumber <= 0) {
+    throw new Error(`无效的分片编号：${partNumber}`)
+  }
+
+  // UploadPart：Query 带 partNumber + uploadId；浏览器 PUT 不设 Content-Type
   const uploadPartUrl = await getObjectUrlAsync({
     Bucket: config.cos.bucket,
     Region: config.cos.region,
-    Key: params.fileKey,
+    Key: fileKey,
     Method: 'PUT',
     Sign: true,
     Expires: config.cos.signExpires,
     Query: {
-      partNumber: String(params.partNumber),
-      uploadId: params.uploadId,
+      partNumber: String(partNumber),
+      uploadId,
     },
   })
   return { uploadPartUrl }
@@ -149,21 +205,52 @@ function multipartCompleteAsync(params: {
 export async function completeMultipart(params: {
   fileKey: string
   uploadId: string
-  parts: Array<{ partNumber: number; etag: string }>
+  parts: Array<MultipartPart>
 }): Promise<{ fileUrl: string }> {
-  const parts = [...params.parts]
-    .map((p) => ({
-      PartNumber: p.partNumber,
-      ETag: p.etag.replace(/^"|"$/g, ''),
-    }))
-    .sort((a, b) => a.PartNumber - b.PartNumber)
+  const fileKey = params.fileKey.trim()
+  const uploadId = params.uploadId.trim()
+  if (!fileKey) throw new Error('fileKey 不能为空')
+  if (!uploadId) throw new Error('uploadId 不能为空')
 
-  await multipartCompleteAsync({
-    fileKey: params.fileKey,
-    uploadId: params.uploadId,
-    parts,
+  const parts = normalizeMultipartParts(params.parts).map((p) => ({
+    PartNumber: p.partNumber,
+    // SDK 会在无引号时自动补 `"..."`；去掉首尾引号避免双重包裹异常
+    ETag: p.etag.replace(/^"|"$/g, ''),
+  }))
+
+  await multipartCompleteAsync({ fileKey, uploadId, parts })
+  return { fileUrl: publicFileUrl(fileKey) }
+}
+
+function multipartAbortAsync(params: {
+  fileKey: string
+  uploadId: string
+}): Promise<void> {
+  return new Promise((resolve, reject) => {
+    getClient().multipartAbort(
+      {
+        Bucket: config.cos.bucket,
+        Region: config.cos.region,
+        Key: params.fileKey,
+        UploadId: params.uploadId,
+      },
+      (err) => {
+        if (err) reject(err)
+        else resolve()
+      },
+    )
   })
-  return { fileUrl: publicFileUrl(params.fileKey) }
+}
+
+/** 分片失败时清理未完成上传，避免桶内残留分片。 */
+export async function abortMultipart(params: {
+  fileKey: string
+  uploadId: string
+}): Promise<void> {
+  const fileKey = params.fileKey.trim()
+  const uploadId = params.uploadId.trim()
+  if (!fileKey || !uploadId) return
+  await multipartAbortAsync({ fileKey, uploadId })
 }
 
 export function cosStatus() {

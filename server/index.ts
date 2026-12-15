@@ -3,7 +3,14 @@ import path from 'node:path'
 import cors from 'cors'
 import express from 'express'
 import { ROOT_DIR, config } from './config.ts'
-import { cosStatus, completeMultipart, createPutPresign, getPartPresign, initMultipart } from './cos.ts'
+import {
+  abortMultipart,
+  cosStatus,
+  completeMultipart,
+  createPutPresign,
+  getPartPresign,
+  initMultipart,
+} from './cos.ts'
 import {
   createTask,
   getTaskById,
@@ -96,6 +103,16 @@ app.post('/api/tasks', (req, res) => {
         case_code: String(req.body?.case_code || ''),
         title: req.body?.title ? String(req.body.title) : undefined,
         producer: req.body?.producer ? String(req.body.producer) : username,
+        reviewer: req.body?.reviewer ? String(req.body.reviewer) : undefined,
+        description: req.body?.description
+          ? String(req.body.description)
+          : undefined,
+        source_file_url: req.body?.source_file_url
+          ? String(req.body.source_file_url)
+          : undefined,
+        source_file_name: req.body?.source_file_name
+          ? String(req.body.source_file_name)
+          : undefined,
       },
       username,
     )
@@ -121,6 +138,8 @@ app.patch('/api/tasks/:id', (req, res) => {
     'description',
     'deadline',
     'duration_sec',
+    'source_file_url',
+    'source_file_name',
     'file_url',
     'file_name',
     'submit_note',
@@ -176,11 +195,12 @@ app.post('/api/tasks/:id/submit', (req, res) => {
   }
 })
 
+/** 小文件：GetUploadUrl 等价 — 预签名 PUT，返回 uploadUrl + fileUrl */
 app.post('/api/upload/presign', async (req, res) => {
   try {
     const result = await createPutPresign({
       caseCode: String(req.body?.caseCode || 'unknown'),
-      fileName: String(req.body?.fileName || 'file.bin'),
+      fileName: String(req.body?.fileName || ''),
       mimeType: req.body?.mimeType ? String(req.body.mimeType) : undefined,
     })
     res.json(result)
@@ -189,11 +209,12 @@ app.post('/api/upload/presign', async (req, res) => {
   }
 })
 
+/** 大文件：InitMultipartUpload */
 app.post('/api/upload/multipart/init', async (req, res) => {
   try {
     const result = await initMultipart({
       caseCode: String(req.body?.caseCode || 'unknown'),
-      fileName: String(req.body?.fileName || 'file.bin'),
+      fileName: String(req.body?.fileName || ''),
       mimeType: req.body?.mimeType ? String(req.body.mimeType) : undefined,
     })
     res.json(result)
@@ -202,6 +223,7 @@ app.post('/api/upload/multipart/init', async (req, res) => {
   }
 })
 
+/** 大文件：GetUploadPartUrl */
 app.post('/api/upload/multipart/part-url', async (req, res) => {
   try {
     const result = await getPartPresign({
@@ -215,6 +237,7 @@ app.post('/api/upload/multipart/part-url', async (req, res) => {
   }
 })
 
+/** 大文件：CompleteMultipartUpload */
 app.post('/api/upload/multipart/complete', async (req, res) => {
   try {
     const parts = Array.isArray(req.body?.parts) ? req.body.parts : []
@@ -229,6 +252,19 @@ app.post('/api/upload/multipart/complete', async (req, res) => {
     res.json(result)
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : '合并分片失败' })
+  }
+})
+
+/** 大文件失败时 AbortMultipartUpload，避免残留分片 */
+app.post('/api/upload/multipart/abort', async (req, res) => {
+  try {
+    await abortMultipart({
+      fileKey: String(req.body?.fileKey || ''),
+      uploadId: String(req.body?.uploadId || ''),
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '取消分片失败' })
   }
 })
 

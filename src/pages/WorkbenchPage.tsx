@@ -23,13 +23,13 @@ import {
   fetchStats,
   fetchTasks,
   importCsv,
-  patchTask,
 } from '../api/client'
+import { CosFileUpload } from '../components/CosFileUpload'
+import { ReviewModal } from '../components/ReviewModal'
 import { TaskDetailPanel } from '../components/TaskDetailPanel'
 import type { Task, TaskStats } from '../shared/status'
 import {
   PRODUCTION_STATUS_OPTIONS,
-  REVIEW_ROUND_OPTIONS,
   REVIEW_STATUS_OPTIONS,
   SUBMIT_STATUS_OPTIONS,
   colorOf,
@@ -50,7 +50,6 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
   const [producer, setProducer] = useState<string | undefined>()
   const [productionStatus, setProductionStatus] = useState<string | undefined>()
   const [reviewStatus, setReviewStatus] = useState<string | undefined>()
-  const [reviewRound, setReviewRound] = useState<string | undefined>()
   const [submitStatus, setSubmitStatus] = useState<string | undefined>()
   const [tasks, setTasks] = useState<Task[]>([])
   const [stats, setStats] = useState<TaskStats>({
@@ -63,11 +62,22 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
   const [loading, setLoading] = useState(false)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
+  const [reviewTaskId, setReviewTaskId] = useState<number | null>(null)
   const [newCaseCode, setNewCaseCode] = useState('')
+  const [newProducer, setNewProducer] = useState('')
+  const [newReviewer, setNewReviewer] = useState('')
+  const [newSourceUrl, setNewSourceUrl] = useState('')
+  const [newSourceName, setNewSourceName] = useState('')
+  const [newDescription, setNewDescription] = useState('')
 
   const selectedTask = useMemo(
     () => tasks.find((t) => t.id === selectedId) || null,
     [tasks, selectedId],
+  )
+
+  const reviewTask = useMemo(
+    () => tasks.find((t) => t.id === reviewTaskId) || null,
+    [tasks, reviewTaskId],
   )
 
   const reload = useCallback(async () => {
@@ -80,7 +90,6 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
           producer,
           productionStatus,
           reviewStatus,
-          reviewRound,
           submitStatus,
         }),
         fetchStats(),
@@ -100,27 +109,12 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
     producer,
     productionStatus,
     reviewStatus,
-    reviewRound,
     submitStatus,
   ])
 
   useEffect(() => {
     void reload()
   }, [reload])
-
-  const handleReviewChange = async (task: Task, value: string) => {
-    try {
-      const updated = await patchTask(task.id, {
-        review_status: value as Task['review_status'],
-      })
-      setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)))
-      message.success('审核状态已更新')
-      const statsRes = await fetchStats()
-      setStats(statsRes)
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '更新失败')
-    }
-  }
 
   const columns: ColumnsType<Task> = [
     {
@@ -136,7 +130,13 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
     {
       title: '制作人',
       dataIndex: 'producer',
-      width: 110,
+      width: 100,
+    },
+    {
+      title: '审核人',
+      dataIndex: 'reviewer',
+      width: 100,
+      render: (v: string | null) => v || '—',
     },
     {
       title: '制作状态',
@@ -151,23 +151,29 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
     {
       title: '审核',
       key: 'review',
-      width: 200,
+      width: 140,
       render: (_, row) => (
         <Space size={4} direction="vertical">
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          <Tag
+            color={
+              row.review_round === 2
+                ? 'success'
+                : colorOf(REVIEW_STATUS_OPTIONS, row.review_status)
+            }
+          >
             {reviewDisplay(row)}
-          </Typography.Text>
-          <Select
+          </Tag>
+          <Button
             size="small"
-            value={row.review_status}
-            style={{ width: 128 }}
-            options={REVIEW_STATUS_OPTIONS.map((o) => ({
-              value: o.value,
-              label: o.label,
-            }))}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(v) => void handleReviewChange(row, v)}
-          />
+            type="link"
+            style={{ padding: 0, height: 'auto' }}
+            onClick={(e) => {
+              e.stopPropagation()
+              setReviewTaskId(row.id)
+            }}
+          >
+            审核
+          </Button>
         </Space>
       ),
     },
@@ -179,21 +185,35 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
     },
     {
       title: '文件',
-      dataIndex: 'file_url',
-      width: 80,
-      render: (url: string | null) =>
-        url ? (
-          <Typography.Link
-            href={url}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(e) => e.stopPropagation()}
-          >
-            成片
-          </Typography.Link>
-        ) : (
-          <Typography.Text type="secondary">无</Typography.Text>
-        ),
+      key: 'files',
+      width: 100,
+      render: (_, row) => (
+        <Space size={4} direction="vertical">
+          {row.source_file_url ? (
+            <Typography.Link
+              href={row.source_file_url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+            >
+              原片
+            </Typography.Link>
+          ) : null}
+          {row.file_url ? (
+            <Typography.Link
+              href={row.file_url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+            >
+              成片
+            </Typography.Link>
+          ) : null}
+          {!row.source_file_url && !row.file_url ? (
+            <Typography.Text type="secondary">无</Typography.Text>
+          ) : null}
+        </Space>
+      ),
     },
   ]
 
@@ -287,18 +307,7 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
               />
               <Select
                 allowClear
-                placeholder="审核轮次"
-                style={{ width: 100 }}
-                value={reviewRound}
-                onChange={setReviewRound}
-                options={REVIEW_ROUND_OPTIONS.map((o) => ({
-                  value: String(o.value),
-                  label: o.label,
-                }))}
-              />
-              <Select
-                allowClear
-                placeholder="本轮结果"
+                placeholder="审核结果"
                 style={{ width: 120 }}
                 value={reviewStatus}
                 onChange={setReviewStatus}
@@ -373,16 +382,60 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
         </aside>
       </div>
 
+      <ReviewModal
+        task={reviewTask}
+        open={reviewTaskId !== null}
+        onClose={() => setReviewTaskId(null)}
+        onSaved={(task) => {
+          setTasks((prev) => prev.map((t) => (t.id === task.id ? task : t)))
+          void fetchStats().then(setStats)
+        }}
+      />
+
       <Modal
-        title="简易创建任务"
+        centered
+        title="创建任务"
         open={createOpen}
+        okText="创建"
         onCancel={() => setCreateOpen(false)}
+        afterOpenChange={(open) => {
+          if (open) {
+            setNewProducer(username)
+            setNewReviewer('')
+            setNewSourceUrl('')
+            setNewSourceName('')
+            setNewDescription('')
+          }
+        }}
         onOk={() => {
           void (async () => {
             try {
+              if (!newCaseCode.trim()) {
+                message.warning('请填写剧名场次')
+                return
+              }
+              if (!newProducer.trim()) {
+                message.warning('请指派制作人')
+                return
+              }
+              const sourceName =
+                newSourceName.trim() ||
+                (newSourceUrl.trim()
+                  ? decodeURIComponent(
+                      newSourceUrl
+                        .trim()
+                        .split('/')
+                        .pop()
+                        ?.split('?')[0] || '原片',
+                    )
+                  : undefined)
               const task = await createTask({
-                case_code: newCaseCode,
-                producer: username,
+                case_code: newCaseCode.trim(),
+                producer: newProducer.trim(),
+                reviewer: newReviewer.trim() || undefined,
+                description: newDescription.trim() || undefined,
+                source_file_url: newSourceUrl.trim() || undefined,
+                source_file_name: sourceName,
               })
               message.success('已创建')
               setCreateOpen(false)
@@ -395,11 +448,81 @@ export function WorkbenchPage({ username, onLogout }: WorkbenchPageProps) {
           })()
         }}
       >
-        <Input
-          placeholder="剧名场次，如 Case230010"
-          value={newCaseCode}
-          onChange={(e) => setNewCaseCode(e.target.value)}
-        />
+        <Space direction="vertical" style={{ width: '100%' }} size="middle">
+          <div>
+            <Typography.Text type="secondary">剧名场次</Typography.Text>
+            <Input
+              placeholder="如 Case230010"
+              value={newCaseCode}
+              onChange={(e) => setNewCaseCode(e.target.value)}
+              style={{ marginTop: 4 }}
+            />
+          </div>
+          <div>
+            <Typography.Text type="secondary">指派制作人</Typography.Text>
+            <Input
+              placeholder="谁来完成"
+              value={newProducer}
+              onChange={(e) => setNewProducer(e.target.value)}
+              list="producer-suggestions"
+              style={{ marginTop: 4 }}
+            />
+            <datalist id="producer-suggestions">
+              {producers.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+          </div>
+          <div>
+            <Typography.Text type="secondary">审核人（可选）</Typography.Text>
+            <Input
+              placeholder="可选"
+              value={newReviewer}
+              onChange={(e) => setNewReviewer(e.target.value)}
+              style={{ marginTop: 4 }}
+            />
+          </div>
+          <div>
+            <Typography.Text type="secondary">
+              任务原片（上传视频后自动生成 COS 链接）
+            </Typography.Text>
+            <Input
+              placeholder="也可直接粘贴已有 COS 地址"
+              value={newSourceUrl}
+              onChange={(e) => {
+                setNewSourceUrl(e.target.value)
+                setNewSourceName('')
+              }}
+              style={{ marginTop: 4 }}
+            />
+            <div style={{ marginTop: 8 }}>
+              <CosFileUpload
+                caseCode={newCaseCode.trim() || 'draft'}
+                label=""
+                value={newSourceUrl || undefined}
+                fileName={newSourceName || undefined}
+                onUploaded={({ fileUrl, fileName }) => {
+                  setNewSourceUrl(fileUrl)
+                  setNewSourceName(fileName)
+                }}
+                onClear={() => {
+                  setNewSourceUrl('')
+                  setNewSourceName('')
+                }}
+              />
+            </div>
+          </div>
+          <div>
+            <Typography.Text type="secondary">任务说明（可选）</Typography.Text>
+            <Input.TextArea
+              rows={2}
+              placeholder="任务要求"
+              value={newDescription}
+              onChange={(e) => setNewDescription(e.target.value)}
+              style={{ marginTop: 4 }}
+            />
+          </div>
+        </Space>
       </Modal>
     </div>
   )

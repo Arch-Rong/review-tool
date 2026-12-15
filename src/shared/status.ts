@@ -18,6 +18,8 @@ export interface Task {
   description: string | null
   deadline: string | null
   duration_sec: number | null
+  source_file_url: string | null
+  source_file_name: string | null
   file_url: string | null
   file_name: string | null
   submit_note: string | null
@@ -85,11 +87,16 @@ export function colorOf<T extends string>(
   return options.find((o) => o.value === value)?.color || 'default'
 }
 
-export function reviewDisplay(task: Pick<Task, 'review_round' | 'review_status'>): string {
-  const roundLabel = task.review_round === 2 ? '二审' : '一审'
-  const statusLabel = labelOf(REVIEW_STATUS_OPTIONS, task.review_status)
-  if (task.review_round === 2 && task.review_status === 'approved') {
-    return '已完成（二审通过）'
+/**
+ * 列表/详情展示用文案。当前界面只暴露一审语义；
+ * review_round / review_comment_2 等二审字段保留，但不出现「二审」字样。
+ */
+export function reviewDisplay(
+  task: Pick<Task, 'review_round' | 'review_status'>,
+): string {
+  if (task.review_round === 2) {
+    // 已进入内部二审轮次：对外按一审已通过展示
+    return '已通过'
   }
-  return `${roundLabel}·${statusLabel}`
+  return labelOf(REVIEW_STATUS_OPTIONS, task.review_status)
 }

@@ -88,7 +88,9 @@
 | `description` | TEXT 可空 | 任务说明 |
 | `deadline` | TEXT 可空 | 截止时间 |
 | `duration_sec` | REAL 可空 | 最终时长（秒） |
-| `file_url` | TEXT 可空 | 送审成片 COS URL（对应飞书「备注」列） |
+| `source_file_url` | TEXT 可空 | 任务原片（创建时挂上的原始/参考视频） |
+| `source_file_name` | TEXT 可空 | 原片文件名 |
+| `file_url` | TEXT 可空 | 送审成片 COS URL |
 | `file_name` | TEXT 可空 | 成片文件名 |
 | `submit_note` | TEXT 可空 | 提交说明（可选） |
 | `created_at` / `updated_at` | TEXT | 时间戳 |
@@ -230,25 +232,22 @@
 - **存储桶**：腾讯云 COS `baimo-task-1398842995`（与现有飞书备注 URL 同源体系）。
 - **上传方式**：参考 Lumina-Muse `packages/core/src/api/modules/upload.ts` 的预签名流程，**不要把 SecretKey 放到浏览器**。
 
-推荐首版流程（可裁剪 Material 登记）：
+上传流程对齐 Lumina-Muse `packages/core/src/api/modules/upload.ts`（本仓库实现在 `src/api/upload.ts` + `server/cos.ts`）：
 
 ```text
-1. 前端算文件 MD5 / size（视频建议算）
-2. 后端签发预签名：小文件 GetUploadUrl → 浏览器 PUT
-3. 大文件（建议 >10MB）：InitMultipart → 分片 GetUploadPartUrl 并发 PUT → CompleteMultipart
-4. 后端返回稳定 fileUrl；写入任务 file_url 或附件表
-5. 视频尽量回填 duration_sec（COS ReturnBody 或服务端探测，首版可选手填）
+1. 创建任务 / 详情：选择视频文件
+2. ≤10MB：POST /api/upload/presign → 浏览器 PUT 到 COS → 得到 fileUrl
+3. >10MB：POST multipart/init → 分片 part-url 并发 PUT（5MB×3）→ complete → fileUrl
+4. 将 fileUrl 写入 source_file_url（原片）或 file_url（送审成片）
 ```
 
-Lumina 关键约定可复用：
-
-| 项 | 参考值 |
+| 项 | 约定 |
 | --- | --- |
 | 分片阈值 | 10MB |
 | 分片大小 | 5MB |
 | 并发 | 3 |
 | 小文件 | 预签名 PUT + `Content-Type` |
-| 音视频 | 可选 `withMediaInfo` / `x-cos-return-body` 取时长 |
+| 分片 | UploadPart 不带 Content-Type，必须带回 ETag |
 
 对象 Key 建议：`review/{case_code}/{yyyyMMdd}/{uuid}_{filename}`，避免覆盖。
 
@@ -326,10 +325,11 @@ Lumina 关键约定可复用：
 | GET | `/api/tasks/:id` | 详情 |
 | PATCH | `/api/tasks/:id` | 更新字段（状态、意见、说明等） |
 | POST | `/api/tasks/:id/submit` | 提交审核（封装状态变更） |
-| POST | `/api/upload/presign` | 单次上传预签名 |
-| POST | `/api/upload/multipart/init` | 初始化分片 |
+| POST | `/api/upload/presign` | 单次上传预签名（≤10MB） |
+| POST | `/api/upload/multipart/init` | 初始化分片（>10MB） |
 | POST | `/api/upload/multipart/part-url` | 分片预签名 |
 | POST | `/api/upload/multipart/complete` | 合并分片 |
+| POST | `/api/upload/multipart/abort` | 取消未完成分片 |
 | POST | `/api/import` | 飞书导出导入（可选） |
 
 统计可由列表聚合或单独 `GET /api/stats`。

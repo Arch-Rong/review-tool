@@ -37,6 +37,8 @@
 | `description` | TEXT | 可空 | 任务描述 |
 | `deadline` | TEXT | 可空 | 截止时间（文本） |
 | `duration_sec` | REAL | 可空 | 最终时长（秒） |
+| `source_file_url` | TEXT | 可空 | 任务原片（创建时指派的参考/原始视频） |
+| `source_file_name` | TEXT | 可空 | 原片文件名 |
 | `file_url` | TEXT | 可空 | 送审成片 COS URL |
 | `file_name` | TEXT | 可空 | 成片原始文件名 |
 | `submit_note` | TEXT | 可空 | 提交说明（可选） |
@@ -151,7 +153,6 @@ CREATE INDEX idx_tasks_production_status ON tasks(production_status);
 
 | 方向 | 说明 |
 | --- | --- |
-| `source_file_url` + `review_file_url` | 原片与送审成片拆分 |
 | `attachments` | 多文件 / 多版本 |
 | `users` | 用户名白名单 |
 | 删除 `submit_note` | 确认不用后再删列 |

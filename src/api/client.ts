@@ -69,6 +69,10 @@ export function createTask(body: {
   case_code: string
   title?: string
   producer?: string
+  reviewer?: string
+  description?: string
+  source_file_url?: string
+  source_file_name?: string
 }) {
   return request<Task>('/api/tasks', {
     method: 'POST',
@@ -155,6 +159,13 @@ export function completeMultipart(body: {
   parts: Array<{ partNumber: number; etag: string }>
 }) {
   return request<{ fileUrl: string }>('/api/upload/multipart/complete', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function abortMultipart(body: { fileKey: string; uploadId: string }) {
+  return request<{ ok: boolean }>('/api/upload/multipart/abort', {
     method: 'POST',
     body: JSON.stringify(body),
   })

@@ -56,6 +56,12 @@ function migrateSchema(): void {
       // 旧 SQLite 若不支持 DROP COLUMN，保留废列但业务代码不再读写
     }
   }
+  if (!cols.has('source_file_url')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN source_file_url TEXT')
+  }
+  if (!cols.has('source_file_name')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN source_file_name TEXT')
+  }
 
   const rows = db
     .prepare('SELECT id, review_status, review_round FROM tasks')
@@ -94,8 +100,8 @@ function migrateSchema(): void {
 
 /**
  * 根据审核操作推进轮次：
- * - 一审通过 → 进入二审待审
- * - 二审通过 → 保持 round=2, approved（整单完成）
+ * - 一审通过 → 直接记为 round=2 + approved（整单完成；二审字段保留，界面暂不展示二审待审）
+ * - 二审通过 → 保持 round=2, approved
  * - 二审需修改 → 回到一审 need_revision
  */
 export function applyReviewTransition(
@@ -106,7 +112,7 @@ export function applyReviewTransition(
   const round = explicitRound ?? current.review_round
 
   if (nextStatus === 'approved' && round === 1) {
-    return { review_round: 2, review_status: 'pending' }
+    return { review_round: 2, review_status: 'approved' }
   }
   if (nextStatus === 'need_revision' && round === 2) {
     return { review_round: 1, review_status: 'need_revision' }
@@ -138,6 +144,8 @@ export function initDb(): DatabaseSync {
       description TEXT,
       deadline TEXT,
       duration_sec REAL,
+      source_file_url TEXT,
+      source_file_name TEXT,
       file_url TEXT,
       file_name TEXT,
       submit_note TEXT,
@@ -402,6 +410,8 @@ export function updateTask(
         description = @description,
         deadline = @deadline,
         duration_sec = @duration_sec,
+        source_file_url = @source_file_url,
+        source_file_name = @source_file_name,
         file_url = @file_url,
         file_name = @file_name,
         submit_note = @submit_note,
@@ -424,6 +434,8 @@ export function updateTask(
       description: next.description,
       deadline: next.deadline,
       duration_sec: next.duration_sec,
+      source_file_url: next.source_file_url,
+      source_file_name: next.source_file_name,
       file_url: next.file_url,
       file_name: next.file_name,
       submit_note: next.submit_note,
@@ -472,6 +484,8 @@ export interface ImportTaskInput {
   description?: string
   deadline?: string
   duration_sec?: number | null
+  source_file_url?: string
+  source_file_name?: string
   file_url?: string
   submit_note?: string
 }
@@ -547,6 +561,8 @@ export function upsertImportedTask(
           input.duration_sec === undefined
             ? existing.duration_sec
             : input.duration_sec,
+        source_file_url: input.source_file_url ?? existing.source_file_url,
+        source_file_name: input.source_file_name ?? existing.source_file_name,
         file_url: input.file_url ?? existing.file_url,
         submit_note: input.submit_note ?? existing.submit_note,
       },
@@ -564,13 +580,13 @@ export function upsertImportedTask(
         case_code, title, producer, reviewer,
         production_status, review_round, review_status, submit_status,
         review_comment_1, review_comment_2, description, deadline,
-        duration_sec, file_url, submit_note,
+        duration_sec, source_file_url, source_file_name, file_url, submit_note,
         created_at, updated_at, created_by, updated_by
       ) VALUES (
         @case_code, @title, @producer, @reviewer,
         @production_status, @review_round, @review_status, @submit_status,
         @review_comment_1, @review_comment_2, @description, @deadline,
-        @duration_sec, @file_url, @submit_note,
+        @duration_sec, @source_file_url, @source_file_name, @file_url, @submit_note,
         @created_at, @updated_at, @created_by, @updated_by
       )
     `,
@@ -589,6 +605,8 @@ export function upsertImportedTask(
       description: input.description || null,
       deadline: input.deadline || null,
       duration_sec: input.duration_sec ?? null,
+      source_file_url: input.source_file_url || null,
+      source_file_name: input.source_file_name || null,
       file_url: input.file_url || null,
       submit_note: input.submit_note || null,
       created_at: ts,
@@ -602,7 +620,15 @@ export function upsertImportedTask(
 }
 
 export function createTask(
-  input: { case_code: string; title?: string; producer?: string },
+  input: {
+    case_code: string
+    title?: string
+    producer?: string
+    reviewer?: string
+    description?: string
+    source_file_url?: string
+    source_file_name?: string
+  },
   username: string,
 ): TaskRow {
   const caseCode = input.case_code.trim()
@@ -610,16 +636,21 @@ export function createTask(
   if (getTaskByCaseCode(caseCode)) {
     throw new Error(`场次 ${caseCode} 已存在`)
   }
+  const producer = (input.producer || username || '').trim()
+  if (!producer) throw new Error('请指定制作人（指派谁完成）')
+
   const ts = nowIso()
   const result = getDb()
     .prepare(
       `
       INSERT INTO tasks (
-        case_code, title, producer,
+        case_code, title, producer, reviewer, description,
+        source_file_url, source_file_name,
         production_status, review_round, review_status, submit_status,
         created_at, updated_at, created_by, updated_by
       ) VALUES (
-        @case_code, @title, @producer,
+        @case_code, @title, @producer, @reviewer, @description,
+        @source_file_url, @source_file_name,
         'not_started', 1, 'pending', 'pending',
         @created_at, @updated_at, @created_by, @updated_by
       )
@@ -628,7 +659,11 @@ export function createTask(
     .run({
       case_code: caseCode,
       title: input.title?.trim() || caseCode,
-      producer: input.producer || username || '',
+      producer,
+      reviewer: input.reviewer?.trim() || null,
+      description: input.description?.trim() || null,
+      source_file_url: input.source_file_url?.trim() || null,
+      source_file_name: input.source_file_name?.trim() || null,
       created_at: ts,
       updated_at: ts,
       created_by: username || null,
